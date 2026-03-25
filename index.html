@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vowel Formant Matcher - Pro</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #121212; color: #e0e0e0; text-align: center; margin: 0; padding: 20px; }
+        #app-container { max-width: 900px; margin: auto; background: #1e1e1e; padding: 20px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        canvas { border: 2px solid #333; border-radius: 10px; background: #050505; width: 100%; height: 300px; cursor: crosshair; }
+        .score-panel { display: flex; justify-content: space-around; margin: 20px 0; font-size: 24px; font-weight: bold; }
+        .score-box { background: #2a2a2a; padding: 15px; border-radius: 10px; min-width: 150px; border-bottom: 4px solid #00ffcc; }
+        .vowel-btns button { padding: 12px 18px; margin: 5px; border: none; border-radius: 8px; background: #333; color: #aaa; cursor: pointer; transition: 0.3s; font-weight: bold; }
+        .vowel-btns button.active { background: #00ffcc; color: #121212; transform: scale(1.05); }
+        #startBtn { padding: 15px 40px; font-size: 18px; background: #ff3e7e; color: white; border: none; border-radius: 50px; cursor: pointer; margin-top: 10px; box-shadow: 0 4px 15px rgba(255, 62, 126, 0.3); }
+        .instruction { font-size: 0.9em; color: #888; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+<div id="app-container">
+    <h1>Vocal Resonance Matcher</h1>
+    <p class="instruction">Align your resonance peaks with the target circles to maximize your score.</p>
+
+    <div class="score-panel">
+        <div class="score-box">Match: <span id="currentScore">0</span>%</div>
+        <div class="score-box">Best: <span id="highScore">0</span>%</div>
+    </div>
+
+    <div class="vowel-btns">
+        <button onclick="setTarget('Ee')" id="btnEe">[i] "Ee"</button>
+        <button onclick="setTarget('Ah')" id="btnAh">[ɑ] "Ah"</button>
+        <button onclick="setTarget('Oo')" id="btnOo">[u] "Oo"</button>
+    </div>
+
+    <canvas id="visualizer"></canvas>
+
+    <div class="controls">
+        <button id="startBtn">Enable Microphone</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('visualizer');
+    const ctx = canvas.getContext('2d');
+    const scoreDisplay = document.getElementById('currentScore');
+    const highDisplay = document.getElementById('highScore');
+    
+    let audioCtx, analyser, dataArray;
+    let currentTarget = 'Ah';
+    let highScore = 0;
+
+    // F1 and F2 target positions (0.0 to 1.0 of the visible spectrum)
+    const targets = {
+        'Ee': { peaks: [0.08, 0.75], color: '#00ffcc' },
+        'Ah': { peaks: [0.25, 0.40], color: '#ffcc00' },
+        'Oo': { peaks: [0.12, 0.28], color: '#3399ff' }
+    };
+
+    async function initAudio() {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const source = audioCtx.createMediaStreamSource(stream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 2048;
+        source.connect(analyser);
+        dataArray = new Uint8Array(analyser.frequencyBinCount);
+        draw();
+    }
+
+    function setTarget(vowel) {
+        currentTarget = vowel;
+        document.querySelectorAll('.vowel-btns button').forEach(b => b.classList.remove('active'));
+        document.getElementById('btn' + vowel).classList.add('active');
+    }
+
+    function calculateScore() {
+        if (!dataArray) return 0;
+        
+        let matchQuality = 0;
+        const targetIndices = targets[currentTarget].peaks.map(p => Math.floor(p * (dataArray.length / 4)));
+        
+        targetIndices.forEach(idx => {
+            // Check the amplitude at the target bin plus immediate neighbors
+            const localEnergy = (dataArray[idx] + dataArray[idx-1] + dataArray[idx+1]) / 3;
+            matchQuality += localEnergy;
+        });
+
+        // Normalize score to 0-100 (Max value of 255 * 2 peaks)
+        let finalScore = Math.floor((matchQuality / 510) * 100);
+        finalScore = Math.min(finalScore, 100);
+        
+        scoreDisplay.innerText = finalScore;
+        if (finalScore > highScore) {
+            highScore = finalScore;
+            highDisplay.innerText = highScore;
+        }
+    }
+
+    function draw() {
+        requestAnimationFrame(draw);
+        analyser.getByteFrequencyData(dataArray);
+        calculateScore();
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw Target Zones
+        targets[currentTarget].peaks.forEach(p => {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+            ctx.beginPath();
+            ctx.arc(p * canvas.width, canvas.height/2, 45, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = targets[currentTarget].color;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        });
+
+        // Draw Frequency Spectrum
+        ctx.beginPath();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = targets[currentTarget].color;
+        const sliceWidth = canvas.width / (dataArray.length / 4);
+        let x = 0;
+
+        for (let i = 0; i < dataArray.length / 4; i++) {
+            const v = dataArray[i] / 128.0;
+            const y = canvas.height - (v * canvas.height / 2);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+            x += sliceWidth;
+        }
+        ctx.stroke();
+    }
+
+    document.getElementById('startBtn').addEventListener('click', () => {
+        if (!audioCtx) initAudio();
+        else audioCtx.resume();
+        document.getElementById('startBtn').style.display = "none";
+    });
+
+    setTarget('Ah');
+</script>
+</body>
+</html>
